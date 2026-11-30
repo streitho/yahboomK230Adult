@@ -1,0 +1,12 @@
+build/
+dist_models/
+*.o
+*.d
+*.ppm
+*.kmodel
+*.onnx
+*.img
+*.img.gz
+__pycache__/
+*.py[cod]
+.DS_Store

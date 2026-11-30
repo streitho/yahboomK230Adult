@@ -1,0 +1,80 @@
+name: Build & Verify yahboomK230Adult Firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_full_sdcard_img:
+        description: "Build full Kendryte K230 RT-Smart + CanMV SD-card image (takes ~25 min)"
+        type: boolean
+        default: false
+
+jobs:
+  host-sim-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Host Simulator & Run C++20 Unit Tests
+        run: |
+          make -j$(nproc) test
+          ./build/yahboom_adult_os --frames 5 --port 0 --dump-ppm build/hud_preview.ppm
+          test -s build/hud_preview.ppm
+
+      - name: Check Python Tools & CanMV Scripts Syntax
+        run: python3 -m py_compile tools/*.py canmv_scripts/*.py
+
+      - name: Upload HUD Preview Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hud-preview-ppm
+          path: build/hud_preview.ppm
+
+  k230-sdcard-image:
+    if: github.event.inputs.build_full_sdcard_img == 'true'
+    needs: host-sim-and-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: yahboomK230Adult
+
+      - name: Install Kendryte K230 SDK Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make autoconf automake bison flex gcc g++ gawk libncurses5-dev \
+            pkg-config libconfuse-dev libssl-dev python3 python3-pip python-is-python3 \
+            cmake libyaml-dev scons mtools bzip2 curl git rsync dosfstools ca-certificates
+          pip3 install --break-system-packages pycryptodome gmssl
+
+      - name: Sync canmv-k230 / k230_rtos_sdk Manifest & Apply Overlay
+        run: |
+          mkdir -p ~/.bin k230_sdk
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o ~/.bin/repo
+          chmod +x ~/.bin/repo
+          export PATH="$HOME/.bin:$PATH"
+          cd k230_sdk
+          repo init -u https://github.com/canmv-k230/manifest -b master --repo-url=https://github.com/canmv-k230/git-repo.git --depth=1
+          repo sync -j$(nproc)
+          bash "$GITHUB_WORKSPACE/yahboomK230Adult/scripts/apply_sdk_overlay.sh" "$GITHUB_WORKSPACE/k230_sdk"
+
+      - name: Build Yahboom K230 Hybrid RT-Smart + CanMV SD-Card Image
+        run: |
+          cd k230_sdk
+          make dl_toolchain
+          make k230_canmv_yahboom_adult_defconfig
+          make -j$(nproc)
+
+      - name: Collect Built RISC-V ELF and Bootable K230 Image
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/release_artifacts"
+          find k230_sdk/output -type f \( -name "*.img*" -o -name "yahboom_adult_os*" \) -exec cp -v {} "$GITHUB_WORKSPACE/release_artifacts/" \;
+          ls -lh "$GITHUB_WORKSPACE/release_artifacts"
+
+      - name: Upload Bootable K230 Image & Native RISC-V ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: yahboom-k230-adult-firmware
+          path: release_artifacts/

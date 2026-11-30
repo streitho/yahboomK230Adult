@@ -1,0 +1,7 @@
+config APP_ENABLE_YAHBOOM_ADULT_OS
+    bool "Enable yahboomK230Adult native C++20 KPU/AI2D Pro OS"
+    default n
+    help
+      Builds the native C++20 yahboom_adult_os ELF targeting the Yahboom K230
+      (GC2093 CSI2 + ST7701 640x480 + 6 TOPS KPU + AI2D + HTTP Control API)
+      alongside the CanMV MicroPython backend.

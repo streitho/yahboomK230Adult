@@ -1,0 +1,162 @@
+#!/data/data/com.termux/files/usr/bin/python3
+"""
+One-Time USB-C OTG Bootstrapper for Yahboom K230 (CanMV MicroPython Raw REPL over termux-usb).
+Uploads `boot_switcher.py`, `pro_kpu_runner.py`, `ota_server.py`, and optional `/sdcard/wifi.json`
+to the Yahboom K230 over USB-CDC so all future deployments work over Wi-Fi OTA!
+
+Usage in Termux (with Yahboom K230 plugged in via USB-C OTG):
+  DEV=$(termux-usb -l | tr -d '[]"\n ')
+  termux-usb -r -E -e "python3 tools/usb_bootstrap_k230.py --ssid YOUR_WIFI --pass YOUR_PASS" "$DEV"
+"""
+import argparse
+import array
+import base64
+import fcntl
+import json
+import os
+import struct
+import sys
+import time
+from pathlib import Path
+
+USBDEVFS_CONTROL        = 0xC0185500
+USBDEVFS_BULK           = 0xC0185502
+USBDEVFS_CLAIMINTERFACE = 0x8004550F
+USBDEVFS_IOCTL          = 0xC0105512
+USBDEVFS_DISCONNECT     = 0x00005516
+
+
+class TermuxUsbCdc:
+    def __init__(self, fd: int, ep_out: int = 0x01, ep_in: int = 0x81):
+        self.fd = fd
+        self.ep_out = ep_out
+        self.ep_in = ep_in
+        for ifno in (0, 1):
+            try:
+                fcntl.ioctl(self.fd, USBDEVFS_IOCTL, struct.pack("<iiQ", ifno, USBDEVFS_DISCONNECT, 0))
+            except OSError:
+                pass
+            try:
+                fcntl.ioctl(self.fd, USBDEVFS_CLAIMINTERFACE, struct.pack("<I", ifno))
+            except OSError:
+                pass
+        # Assert DTR=1, RTS=1 for USB-CDC data flow
+        self._ctrl(0x21, 0x22, 0x0003, 0, b"")
+        self._ctrl(0x21, 0x20, 0x0000, 0, struct.pack("<IBBB", 115200, 0, 0, 8))
+
+    def _ctrl(self, rtype, req, val, idx, data):
+        buf = array.array("B", data)
+        addr = buf.buffer_info()[0] if len(buf) else 0
+        pkt = struct.pack("<BBHHHI4xQ", rtype, req, val, idx, len(buf), 1000, addr)
+        try:
+            fcntl.ioctl(self.fd, USBDEVFS_CONTROL, pkt)
+        except OSError:
+            pass
+
+    def write(self, data: bytes):
+        view = memoryview(data)
+        off = 0
+        while off < len(data):
+            chunk = view[off : off + 256].tobytes()
+            buf = array.array("B", chunk)
+            req = bytearray(struct.pack("<III4xQ", self.ep_out, len(chunk), 2000, buf.buffer_info()[0]))
+            n = fcntl.ioctl(self.fd, USBDEVFS_BULK, req, True)
+            if n <= 0:
+                break
+            off += n
+
+    def read(self, timeout_ms: int = 200) -> bytes:
+        buf = array.array("B", [0] * 1024)
+        req = bytearray(struct.pack("<III4xQ", self.ep_in, 1024, timeout_ms, buf.buffer_info()[0]))
+        try:
+            n = fcntl.ioctl(self.fd, USBDEVFS_BULK, req, True)
+            return buf[:n].tobytes() if n > 0 else b""
+        except OSError:
+            return b""
+
+    def raw_exec(self, code: str) -> bytes:
+        self.write(code.encode("utf-8") + b"\x04")
+        out = b""
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            chunk = self.read(200)
+            if chunk:
+                out += chunk
+                if b"\x04>" in out:
+                    break
+        return out
+
+
+def upload_via_repl(cdc: TermuxUsbCdc, local_bytes: bytes, remote_path: str):
+    print(f"[USB] Writing {remote_path} ({len(local_bytes)} bytes)...")
+    parent = "/".join(remote_path.split("/")[:-1])
+    if parent:
+        cdc.raw_exec(f"import os\ntry:\n os.mkdir({parent!r})\nexcept OSError:\n pass\n")
+    cdc.raw_exec(f"f = open({remote_path!r}, 'wb')\n")
+    chunk_sz = 384
+    for i in range(0, len(local_bytes), chunk_sz):
+        b64 = base64.b64encode(local_bytes[i : i + chunk_sz]).decode("ascii")
+        cdc.raw_exec(f"import ubinascii\nf.write(ubinascii.a2b_base64({b64!r}))\n")
+    cdc.raw_exec("f.close()\n")
+
+
+def main():
+    p = argparse.ArgumentParser(description="Bootstrap yahboomK230Adult Wi-Fi OTA via USB-C OTG")
+    p.add_argument("fd", nargs="?", type=int, help="USB file descriptor passed by termux-usb -E")
+    p.add_argument("--ssid", default="", help="Wi-Fi SSID to save to /sdcard/wifi.json")
+    p.add_argument("--pass", dest="password", default="", help="Wi-Fi password")
+    p.add_argument("--autostart-ota", action="store_true", help="Set /sdcard/main.py to launch Wi-Fi OTA server directly")
+    args = p.parse_args()
+
+    fd = args.fd if args.fd is not None else int(os.environ.get("TERMUX_USB_FD", "-1"))
+    if fd < 0:
+        print("Run via termux-usb: termux-usb -r -E -e 'python3 tools/usb_bootstrap_k230.py' /dev/bus/usb/...", file=sys.stderr)
+        sys.exit(1)
+
+    cdc = TermuxUsbCdc(fd)
+    # Interrupt running Yahboom toy script & enter MicroPython Raw REPL
+    cdc.write(b"\r\x03\x03")
+    time.sleep(0.3)
+    cdc.read(300)
+    cdc.write(b"\x01")
+    time.sleep(0.3)
+    banner = cdc.read(500)
+    print("[USB] Raw REPL banner:", banner[-120:])
+
+    # Backup stock Yahboom main.py once so it is never lost
+    cdc.raw_exec(
+        "import os\n"
+        "if 'main_stock_yahboom.py' not in os.listdir('/sdcard') and 'main.py' in os.listdir('/sdcard'):\n"
+        " with open('/sdcard/main.py','rb') as r, open('/sdcard/main_stock_yahboom.py','wb') as w:\n"
+        "  w.write(r.read())\n"
+        " print('Backed up stock main.py -> /sdcard/main_stock_yahboom.py')\n"
+    )
+
+    root = Path(__file__).resolve().parent.parent / "canmv_scripts"
+    upload_via_repl(cdc, (root / "boot_switcher.py").read_bytes(), "/sdcard/scripts/boot_switcher.py")
+    upload_via_repl(cdc, (root / "pro_kpu_runner.py").read_bytes(), "/sdcard/scripts/pro_kpu_runner.py")
+    upload_via_repl(cdc, (root / "ota_server.py").read_bytes(), "/sdcard/scripts/ota_server.py")
+
+    main_src = (root / ("ota_server.py" if args.autostart_ota else "boot_switcher.py")).read_bytes()
+    upload_via_repl(cdc, main_src, "/sdcard/main.py")
+
+    if args.ssid:
+        wifi_bytes = json.dumps({"ssid": args.ssid, "password": args.password}, indent=2).encode("utf-8")
+        upload_via_repl(cdc, wifi_bytes, "/sdcard/wifi.json")
+
+    verify = cdc.raw_exec(
+        "import os\n"
+        "for p in ('/sdcard/main.py','/sdcard/scripts/boot_switcher.py','/sdcard/scripts/pro_kpu_runner.py','/sdcard/scripts/ota_server.py'):\n"
+        " print('VERIFIED', p, os.stat(p)[6])\n"
+    )
+    print(verify.decode("utf-8", "replace"))
+
+    # Exit Raw REPL and soft-reboot K230
+    cdc.write(b"\x02\r\n")
+    time.sleep(0.2)
+    cdc.write(b"import machine; machine.reset()\r\n")
+    print("[USB] Bootstrap complete! Yahboom K230 rebooting into yahboomK230Adult.")
+
+
+if __name__ == "__main__":
+    main()
