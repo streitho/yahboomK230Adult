@@ -201,7 +201,7 @@ public:
         std::vector<uint8_t> nchw_u8;
         ai2d_letterbox_rgb_to_nchw_u8(src_rgb, in_w, in_h, pad_val, bgr_input, out_xform, nchw_u8);
         {
-            auto mapped = hrt::map(in_tensor, hrt::map_write).expect("map input");
+            auto mapped = hrt::map(in_tensor, map_write).expect("map input");
             std::memcpy(mapped.buffer().data(), nchw_u8.data(),
                         std::min(mapped.buffer().size_bytes(), nchw_u8.size()));
             hrt::sync(in_tensor, sync_op_t::sync_write_back, true).expect("sync input");
@@ -220,7 +220,7 @@ public:
         for (size_t i = 0; i < interp_.outputs_size(); ++i) {
             auto out_t = interp_.output_tensor(i).expect("get output tensor");
             hrt::sync(out_t, sync_op_t::sync_invalidate, true).expect("sync output");
-            auto mapped = hrt::map(out_t, hrt::map_read).expect("map output");
+            auto mapped = hrt::map(out_t, map_read).expect("map output");
             const auto& shp = interp_.output_shape(i);
             TensorBuffer tb;
             tb.name = "output_" + std::to_string(i);
