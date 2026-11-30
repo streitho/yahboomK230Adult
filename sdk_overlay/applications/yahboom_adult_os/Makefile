@@ -22,7 +22,7 @@ C_CXX_FLAGS := -fopenmp -march=rv64imafdcv -mabi=lp64d -mcmodel=medany -O2 -DK23
 C_CXX_FLAGS += -I. -Icore -Ihal -Inet -Iui $(LIB_CFLAGS) -I$(SDK_SRC_ROOT_DIR)/include -include "generated/autoconf.h"
 C_CXX_FLAGS += -Wall -Wextra -ffunction-sections -fdata-sections
 
-CXX_FLAGS := $(C_CXX_FLAGS) -std=c++20
+CXX_FLAGS := $(C_CXX_FLAGS) -std=c++17
 LDFLAGS   := -T $(SDK_RTSMART_SRC_DIR)/libs/mk/link.lds --static -Wl,--gc-sections $(LIB_LDFLAGS)
 
 .PHONY: all clean distclean .FORCE

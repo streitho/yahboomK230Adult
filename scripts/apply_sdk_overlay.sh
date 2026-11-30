@@ -29,7 +29,7 @@ if ! grep -q "CONFIG_APP_ENABLE_YAHBOOM_ADULT_OS" "$SDK_DIR/src/applications/app
     echo 'subdirs-$(CONFIG_APP_ENABLE_YAHBOOM_ADULT_OS) += yahboom_adult_os' >> "$SDK_DIR/src/applications/apps.mk"
 fi
 if [ -f "$SDK_DIR/src/applications/Kconfig" ] && ! grep -q "yahboom_adult_os/Kconfig" "$SDK_DIR/src/applications/Kconfig"; then
-    echo 'source "yahboom_adult_os/Kconfig"' >> "$SDK_DIR/src/applications/Kconfig"
+    echo 'source "src/applications/yahboom_adult_os/Kconfig"' >> "$SDK_DIR/src/applications/Kconfig"
 fi
 
 # 4. Stage hybrid CanMV MicroPython pro scripts for SD card rootfs
