@@ -131,11 +131,15 @@ static void test_hud_and_http_server() {
     assert(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     const std::string req = "GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n";
     ::send(fd, req.data(), req.size(), 0);
-    char buf[2048]{};
-    ssize_t n = ::recv(fd, buf, sizeof(buf) - 1, 0);
+    std::string resp;
+    char buf[1024];
+    for (;;) {
+        ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        resp.append(buf, static_cast<size_t>(n));
+    }
     ::close(fd);
-    assert(n > 0);
-    const std::string resp(buf, static_cast<size_t>(n));
+    assert(!resp.empty());
     assert(resp.find("200 OK") != std::string::npos);
     assert(resp.find("\"detections\":1") != std::string::npos);
     srv.stop();
