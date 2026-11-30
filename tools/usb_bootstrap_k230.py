@@ -106,6 +106,7 @@ def main():
     p.add_argument("--ssid", default="", help="Wi-Fi SSID to save to /sdcard/wifi.json")
     p.add_argument("--pass", dest="password", default="", help="Wi-Fi password")
     p.add_argument("--autostart-ota", action="store_true", help="Set /sdcard/main.py to launch Wi-Fi OTA server directly")
+    p.add_argument("--autostart-cam", action="store_true", help="Set /sdcard/main.py to launch Left-Button Photo/TTS+MP4 camera directly")
     args = p.parse_args()
 
     fd = args.fd if args.fd is not None else int(os.environ.get("TERMUX_USB_FD", "-1"))
@@ -134,10 +135,11 @@ def main():
 
     root = Path(__file__).resolve().parent.parent / "canmv_scripts"
     upload_via_repl(cdc, (root / "boot_switcher.py").read_bytes(), "/sdcard/scripts/boot_switcher.py")
+    upload_via_repl(cdc, (root / "button_media_app.py").read_bytes(), "/sdcard/scripts/button_media_app.py")
     upload_via_repl(cdc, (root / "pro_kpu_runner.py").read_bytes(), "/sdcard/scripts/pro_kpu_runner.py")
     upload_via_repl(cdc, (root / "ota_server.py").read_bytes(), "/sdcard/scripts/ota_server.py")
 
-    main_src = (root / ("ota_server.py" if args.autostart_ota else "boot_switcher.py")).read_bytes()
+    main_src = (root / ("ota_server.py" if args.autostart_ota else "button_media_app.py" if args.autostart_cam else "boot_switcher.py")).read_bytes()
     upload_via_repl(cdc, main_src, "/sdcard/main.py")
 
     if args.ssid:
@@ -146,7 +148,7 @@ def main():
 
     verify = cdc.raw_exec(
         "import os\n"
-        "for p in ('/sdcard/main.py','/sdcard/scripts/boot_switcher.py','/sdcard/scripts/pro_kpu_runner.py','/sdcard/scripts/ota_server.py'):\n"
+        "for p in ('/sdcard/main.py','/sdcard/scripts/boot_switcher.py','/sdcard/scripts/button_media_app.py','/sdcard/scripts/pro_kpu_runner.py','/sdcard/scripts/ota_server.py'):\n"
         " print('VERIFIED', p, os.stat(p)[6])\n"
     )
     print(verify.decode("utf-8", "replace"))

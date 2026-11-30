@@ -59,6 +59,7 @@ def main():
         root = Path(__file__).resolve().parent.parent / "canmv_scripts"
         upload_file(host, root / "boot_switcher.py", "/sdcard/main.py")
         upload_file(host, root / "boot_switcher.py", "/sdcard/scripts/boot_switcher.py")
+        upload_file(host, root / "button_media_app.py", "/sdcard/scripts/button_media_app.py")
         upload_file(host, root / "pro_kpu_runner.py", "/sdcard/scripts/pro_kpu_runner.py")
         upload_file(host, root / "ota_server.py", "/sdcard/scripts/ota_server.py")
         print("[OTA] All scripts deployed! Run `ota_push.py --host ... reboot` to activate.")

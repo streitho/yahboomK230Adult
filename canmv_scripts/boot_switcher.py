@@ -34,10 +34,10 @@ AMBER = (245, 158, 11)
 TEXT = (226, 232, 240)
 
 MENU_ITEMS = [
-    ("1. NATIVE C++20 KPU+AI2D OS", "Fast RT-Smart ELF | HTTP :8080 | 6 TOPS KPU", "native", CYAN),
+    ("1. PRO CAM: PIC & TTS+MP4", "Left Btn: Short=Photo SD | Long=TTS + MP4/Audio", "button_media", CYAN),
     ("2. CANMV PYTHON KPU RUNNER", "Live .kmodel + AI2D + UART JSON telemetry", "canmv_kpu", GREEN),
     ("3. WIFI OTA SERVER (:8080)", "Wireless upload of .py / .kmodel / ELF to /sdcard", "ota", (190, 120, 255)),
-    ("4. CLEAN MICROPYTHON REPL", "Drop to USB serial / CanMV IDE developer shell", "repl", AMBER),
+    ("4. NATIVE C++20 OS / REPL", "Launch /sdcard/app/yahboom_adult_os or clean REPL", "repl", AMBER),
 ]
 
 
@@ -109,25 +109,30 @@ def run_boot_menu():
             p = pts[0]
             ty = p.y
             if 72 <= ty < 154:
-                selected = "native"
+                selected = "button_media"
             elif 166 <= ty < 248:
                 selected = "canmv_kpu"
             elif 260 <= ty < 342:
                 selected = "ota"
             elif 354 <= ty < 436:
                 selected = "repl"
+        # Pressing Left Button (GPIO 61) from boot menu jumps straight into Camera/TTS/MP4 mode
+        try:
+            from ybUtils.YbKey import YbKey
+            if YbKey().is_pressed():
+                selected = "button_media"
+        except Exception:
+            pass
         time.sleep_ms(30)
 
     Display.deinit()
     MediaManager.deinit()
     gc.collect()
 
-    if selected == "native":
-        print(f"[boot_switcher] Launching native C++20 OS: {NATIVE_ELF}")
-        if hasattr(os, "system"):
-            os.system(NATIVE_ELF)
-        else:
-            print("[boot_switcher] Run from RT-Smart msh: /sdcard/app/yahboom_adult_os")
+    if selected == "button_media":
+        sys.path.insert(0, "/sdcard/scripts")
+        import button_media_app
+        button_media_app.main()
     elif selected == "canmv_kpu":
         sys.path.insert(0, "/sdcard/scripts")
         import pro_kpu_runner
@@ -137,7 +142,7 @@ def run_boot_menu():
         import ota_server
         ota_server.run_ota_server()
     else:
-        print("[boot_switcher] Clean CanMV MicroPython REPL ready.")
+        print("[boot_switcher] Clean CanMV MicroPython REPL ready (or run /sdcard/app/yahboom_adult_os).")
 
 
 if __name__ == "__main__":
