@@ -16,7 +16,7 @@ try:
     import image
     from media.display import Display
     from media.media import MediaManager
-    from machine import TOUCH
+    from machine import FPIOA, Pin, TOUCH
     ON_K230 = True
 except ImportError:
     ON_K230 = False
@@ -195,21 +195,28 @@ def draw_menu(canvas, models):
     )
 
 
+def _make_top_right_key():
+    """Standalone Top-Right KEY (GPIO 61, active-LOW) reader with zero ybUtils dependency."""
+    try:
+        fpioa = FPIOA()
+        fpioa.set_function(61, FPIOA.GPIO0 + 61, ie=1, oe=0)
+        return Pin(61, Pin.IN, pull=Pin.PULL_UP, drive=7)
+    except Exception:
+        return None
+
+
 def run_boot_menu():
     if not ON_K230:
         print("[boot_switcher] Not running on K230 CanMV firmware.")
         return
 
-    # Hold hardware key during boot to drop straight to clean REPL (safety escape)
-    try:
-        from ybUtils.YbKey import YbKey
-        if YbKey().is_pressed():
-            time.sleep_ms(20)
-            if YbKey().is_pressed():
-                print("[boot_switcher] Hardware key held -> dropping to clean REPL.")
-                return
-    except Exception:
-        pass
+    key_pin = _make_top_right_key()
+    # Hold Top-Right KEY (GPIO 61) during boot to drop straight to clean REPL (safety escape)
+    if key_pin is not None and key_pin.value() == 0:
+        _sleep_ms(20)
+        if key_pin.value() == 0:
+            print("[boot_switcher] Top-Right KEY held -> dropping to clean REPL.")
+            return
 
     Display.init(Display.ST7701, width=DISPLAY_W, height=DISPLAY_H, osd_num=2, to_ide=True)
     MediaManager.init()
@@ -236,17 +243,11 @@ def run_boot_menu():
                 selected = "repl"
             if selected is not None:
                 touch.wait_release()
-        # Pressing Top-Right KEY (GPIO 61 / YbKey; Top-Left is hardware RST) jumps into Camera/TTS/MP4 mode
-        if selected is None:
-            try:
-                from ybUtils.YbKey import YbKey
-                key = YbKey()
-                if key.is_pressed():
-                    while key.is_pressed():
-                        _sleep_ms(20)
-                    selected = "button_media"
-            except Exception:
-                pass
+        # Pressing Top-Right KEY (GPIO 61; Top-Left is hardware RST) jumps into Camera/TTS/MP4 mode
+        if selected is None and key_pin is not None and key_pin.value() == 0:
+            while key_pin.value() == 0:
+                _sleep_ms(20)
+            selected = "button_media"
         _sleep_ms(20)
 
     try:
