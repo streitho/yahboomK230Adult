@@ -27,10 +27,19 @@ struct FrameRGB888 {
     }
 };
 
+enum class TouchEventType : uint8_t {
+    None = 0, // RT_TOUCH_EVENT_NONE
+    Up   = 1, // RT_TOUCH_EVENT_UP
+    Down = 2, // RT_TOUCH_EVENT_DOWN
+    Move = 3  // RT_TOUCH_EVENT_MOVE
+};
+
 struct TouchEvent {
     int x = 0;
     int y = 0;
     bool pressed = false;
+    TouchEventType event = TouchEventType::None;
+    uint64_t timestamp_us = 0;
 };
 
 struct SystemTelemetry {

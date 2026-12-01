@@ -41,6 +41,123 @@ MENU_ITEMS = [
 ]
 
 
+EVENT_NONE = 0
+EVENT_UP   = 1
+EVENT_DOWN = 2
+EVENT_MOVE = 3
+
+
+def _ticks_ms():
+    return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.monotonic() * 1000)
+
+
+def _ticks_diff(a, b):
+    return time.ticks_diff(a, b) if hasattr(time, "ticks_diff") else (a - b)
+
+
+def _sleep_ms(ms):
+    if hasattr(time, "sleep_ms"):
+        time.sleep_ms(ms)
+    else:
+        time.sleep(ms / 1000.0)
+
+
+class DebouncedTouch:
+    """
+    Edge-detecting debouncer for CanMV K230 `machine.TOUCH(0)` (FT6336/CST816).
+    Prevents 1 finger click from registering as 2+ taps by filtering EVENT_UP/EVENT_MOVE,
+    enforcing a release-quiet period, and applying a post-tap cooldown window.
+    """
+
+    def __init__(self, tp, cooldown_ms=320, release_quiet_ms=140):
+        self.tp = tp
+        self.cooldown_ms = cooldown_ms
+        self.release_quiet_ms = release_quiet_ms
+        self._down_ev = getattr(TOUCH, "EVENT_DOWN", EVENT_DOWN) if ON_K230 else EVENT_DOWN
+        self._up_ev = getattr(TOUCH, "EVENT_UP", EVENT_UP) if ON_K230 else EVENT_UP
+        self._move_ev = getattr(TOUCH, "EVENT_MOVE", EVENT_MOVE) if ON_K230 else EVENT_MOVE
+        self._finger_down = False
+        self._has_tapped = False
+        self._last_tap_ms = 0
+        self._last_contact_ms = 0
+
+    def flush(self, quiet_ms=120):
+        """Drain stale queued touch events before listening for input."""
+        quiet_start = _ticks_ms()
+        deadline = quiet_start + 800
+        while _ticks_diff(_ticks_ms(), deadline) < 0:
+            pts = self.tp.read(1)
+            if pts:
+                quiet_start = _ticks_ms()
+            elif _ticks_diff(_ticks_ms(), quiet_start) >= quiet_ms:
+                break
+            _sleep_ms(15)
+        self._finger_down = False
+
+    def poll_tap(self, now_ms=None):
+        """
+        Poll touch controller once. Returns `(x, y)` ONLY ONCE on a clean finger press,
+        or `None` during holds, drags, finger release (EVENT_UP), and bounce windows.
+        """
+        now = _ticks_ms() if now_ms is None else now_ms
+        pts = self.tp.read(1)
+        if not pts:
+            if self._finger_down and _ticks_diff(now, self._last_contact_ms) >= self.release_quiet_ms:
+                self._finger_down = False
+            return None
+
+        p = pts[0]
+        ev = getattr(p, "event", self._down_ev)
+
+        if ev == self._up_ev:
+            self._finger_down = False
+            return None
+
+        if ev == EVENT_NONE:
+            if self._finger_down and _ticks_diff(now, self._last_contact_ms) >= self.release_quiet_ms:
+                self._finger_down = False
+            return None
+
+        self._last_contact_ms = now
+
+        if self._finger_down:
+            return None
+
+        if ev == self._move_ev:
+            self._finger_down = True
+            return None
+
+        if self._has_tapped and _ticks_diff(now, self._last_tap_ms) < self.cooldown_ms:
+            self._finger_down = True
+            return None
+
+        self._finger_down = True
+        self._has_tapped = True
+        self._last_tap_ms = now
+        return (p.x, p.y)
+
+    def wait_release(self, timeout_ms=1500):
+        """Wait until the finger lifts and residual bounce clears before changing screens."""
+        t0 = _ticks_ms()
+        quiet_start = None
+        while _ticks_diff(_ticks_ms(), t0) < timeout_ms:
+            pts = self.tp.read(1)
+            if pts:
+                ev = getattr(pts[0], "event", self._down_ev)
+                if ev == self._up_ev:
+                    self._finger_down = False
+                    quiet_start = _ticks_ms()
+                elif ev != EVENT_NONE:
+                    quiet_start = None
+            else:
+                if quiet_start is None:
+                    quiet_start = _ticks_ms()
+                elif _ticks_diff(_ticks_ms(), quiet_start) >= self.release_quiet_ms:
+                    break
+            _sleep_ms(15)
+        self._finger_down = False
+
+
 def list_kmodels():
     found = []
     for d in ("/sdcard/models", "/sdcard/kmodel"):
@@ -97,17 +214,18 @@ def run_boot_menu():
     Display.init(Display.ST7701, width=DISPLAY_W, height=DISPLAY_H, osd_num=2, to_ide=True)
     MediaManager.init()
     tp = TOUCH(0)
+    touch = DebouncedTouch(tp)
     canvas = image.Image(DISPLAY_W, DISPLAY_H, image.ARGB8888)
     models = list_kmodels()
     draw_menu(canvas, models)
     Display.show_image(canvas)
+    touch.flush()
 
     selected = None
     while selected is None:
-        pts = tp.read(1)
-        if pts:
-            p = pts[0]
-            ty = p.y
+        tap = touch.poll_tap()
+        if tap is not None:
+            _, ty = tap
             if 72 <= ty < 154:
                 selected = "button_media"
             elif 166 <= ty < 248:
@@ -116,15 +234,25 @@ def run_boot_menu():
                 selected = "ota"
             elif 354 <= ty < 436:
                 selected = "repl"
+            if selected is not None:
+                touch.wait_release()
         # Pressing Left Button (GPIO 61) from boot menu jumps straight into Camera/TTS/MP4 mode
-        try:
-            from ybUtils.YbKey import YbKey
-            if YbKey().is_pressed():
-                selected = "button_media"
-        except Exception:
-            pass
-        time.sleep_ms(30)
+        if selected is None:
+            try:
+                from ybUtils.YbKey import YbKey
+                key = YbKey()
+                if key.is_pressed():
+                    while key.is_pressed():
+                        _sleep_ms(20)
+                    selected = "button_media"
+            except Exception:
+                pass
+        _sleep_ms(20)
 
+    try:
+        tp.deinit()
+    except Exception:
+        pass
     Display.deinit()
     MediaManager.deinit()
     gc.collect()

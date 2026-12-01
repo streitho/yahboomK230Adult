@@ -146,11 +146,48 @@ static void test_hud_and_http_server() {
     std::printf("[PASS] test_hud_and_http_server\n");
 }
 
+static void test_touch_debouncer() {
+    TouchDebouncer db(300000ULL, 120000ULL);
+    auto mk = [](TouchEventType t, bool pressed) {
+        TouchEvent e;
+        e.x = 50;
+        e.y = 460;
+        e.event = t;
+        e.pressed = pressed;
+        return e;
+    };
+
+    // 1. Orphan UP or MOVE must never trigger a tap
+    assert(!db.accept_tap(mk(TouchEventType::Up, false), 100000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Move, true), 130000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Up, false), 160000ULL));
+
+    // 2. Normal 1-finger click (DOWN -> MOVE -> MOVE -> UP) must fire exactly once
+    assert(db.accept_tap(mk(TouchEventType::Down, true), 500000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Move, true), 533000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Move, true), 566000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Up, false), 600000ULL));
+
+    // 3. Capacitive bounce 50ms after lift (still within 300ms cooldown) must be ignored
+    assert(!db.accept_tap(mk(TouchEventType::Down, true), 650000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Up, false), 680000ULL));
+
+    // 4. Genuine second tap after release + cooldown (>300ms from 500ms) must fire once
+    assert(db.accept_tap(mk(TouchEventType::Down, true), 900000ULL));
+    // Brief I2C dropout (30ms < 120ms release timeout) followed by continued contact must not re-fire
+    assert(!db.accept_tap(mk(TouchEventType::None, false), 930000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Down, true), 960000ULL));
+    assert(!db.accept_tap(mk(TouchEventType::Up, false), 1000000ULL));
+
+    std::printf("[PASS] test_touch_debouncer\n");
+}
+
 int main() {
     test_ai2d_letterbox();
     test_yolo_and_classifier_postprocess();
     test_manifest_discovery();
     test_hud_and_http_server();
+    test_touch_debouncer();
     std::printf("ALL yahboomK230Adult CORE TESTS PASSED!\n");
     return 0;
 }

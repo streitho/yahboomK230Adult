@@ -140,13 +140,61 @@ public:
 
     TouchEvent poll_touch() override {
         TouchEvent ev{};
-        if (touch_fd_ >= 0) {
-            struct RawTouch { uint16_t x; uint16_t y; uint8_t event; uint8_t pad[3]; } raw{};
-            if (::read(touch_fd_, &raw, sizeof(raw)) == sizeof(raw)) {
-                ev.x = static_cast<int>(raw.x);
-                ev.y = static_cast<int>(raw.y);
-                ev.pressed = (raw.event != 0);
+        ev.timestamp_us = monotonic_us();
+        if (touch_fd_ < 0) return ev;
+
+        // Matches RT-Smart struct rt_touch_data (<drivers/touch.h>):
+        // event: 0=NONE, 1=UP, 2=DOWN, 3=MOVE
+        struct RtTouchData {
+            uint8_t  event;
+            uint8_t  track_id;
+            uint8_t  width;
+            uint16_t x_coordinate;
+            uint16_t y_coordinate;
+            uint64_t timestamp;
+        } raw{};
+
+        bool got_down = false;
+        bool got_move = false;
+        bool got_up   = false;
+
+        // Drain all queued touch samples so a single tap never replays across multiple frames
+        for (int i = 0; i < 32; ++i) {
+            if (::read(touch_fd_, &raw, sizeof(raw)) != sizeof(raw)) {
+                break;
             }
+            if (raw.event == static_cast<uint8_t>(TouchEventType::Down)) {
+                touch_down_ = true;
+                got_down = true;
+                last_touch_x_ = static_cast<int>(raw.x_coordinate);
+                last_touch_y_ = static_cast<int>(raw.y_coordinate);
+            } else if (raw.event == static_cast<uint8_t>(TouchEventType::Move)) {
+                touch_down_ = true;
+                got_move = true;
+                last_touch_x_ = static_cast<int>(raw.x_coordinate);
+                last_touch_y_ = static_cast<int>(raw.y_coordinate);
+            } else if (raw.event == static_cast<uint8_t>(TouchEventType::Up)) {
+                touch_down_ = false;
+                got_up = true;
+            }
+        }
+
+        ev.x = last_touch_x_;
+        ev.y = last_touch_y_;
+        if (got_down) {
+            // Even if UP arrived in the same drain window, emit one clean Down;
+            // the next poll will observe touch_down_ == false.
+            ev.event = TouchEventType::Down;
+            ev.pressed = true;
+        } else if (got_up && !touch_down_) {
+            ev.event = TouchEventType::Up;
+            ev.pressed = false;
+        } else if (touch_down_ || got_move) {
+            ev.event = TouchEventType::Move;
+            ev.pressed = true;
+        } else {
+            ev.event = TouchEventType::None;
+            ev.pressed = false;
         }
         return ev;
     }
@@ -282,6 +330,9 @@ private:
     float last_kpu_ms_ = 0.0f;
     int touch_fd_ = -1;
     int uart_fd_ = -1;
+    bool touch_down_ = false;
+    int last_touch_x_ = 0;
+    int last_touch_y_ = 0;
 
     interpreter interp_;
     std::unique_ptr<ai2d_builder> ai2d_builder_;

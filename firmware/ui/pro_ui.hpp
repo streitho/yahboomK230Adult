@@ -41,6 +41,25 @@ void render_pro_hud(FrameRGB888& frame,
 // Map capacitive touch (x, y) on the 640x480 ST7701 display to a bottom toolbar action
 HudAction hit_test_hud_touch(int x, int y, int width = DISPLAY_WIDTH, int height = DISPLAY_HEIGHT);
 
+// Edge-detecting touch debouncer preventing 1 finger click from triggering multiple taps
+// (filters DOWN+MOVE+UP multi-event streams, frame-rate holds, and capacitive release bounce).
+class TouchDebouncer {
+public:
+    explicit TouchDebouncer(uint64_t cooldown_us = 300000ULL,
+                            uint64_t release_timeout_us = 120000ULL);
+
+    bool accept_tap(const TouchEvent& ev, uint64_t now_us);
+    void reset();
+
+private:
+    uint64_t cooldown_us_;
+    uint64_t release_timeout_us_;
+    bool finger_down_ = false;
+    bool has_tapped_ = false;
+    uint64_t last_tap_us_ = 0;
+    uint64_t last_contact_us_ = 0;
+};
+
 // Save RGB888 frame as binary PPM (P6) for zero-dependency snapshots / CI artifacts
 bool save_frame_ppm(const FrameRGB888& frame, const std::string& path);
 

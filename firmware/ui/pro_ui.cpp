@@ -243,6 +243,59 @@ HudAction hit_test_hud_touch(int x, int y, int width, int height) {
     }
 }
 
+TouchDebouncer::TouchDebouncer(uint64_t cooldown_us, uint64_t release_timeout_us)
+    : cooldown_us_(cooldown_us), release_timeout_us_(release_timeout_us) {}
+
+void TouchDebouncer::reset() {
+    finger_down_ = false;
+    has_tapped_ = false;
+    last_tap_us_ = 0;
+    last_contact_us_ = 0;
+}
+
+bool TouchDebouncer::accept_tap(const TouchEvent& ev, uint64_t now_us) {
+    const bool is_up = (ev.event == TouchEventType::Up);
+    if (is_up) {
+        finger_down_ = false;
+        return false;
+    }
+
+    const bool is_contact = ev.pressed ||
+                            ev.event == TouchEventType::Down ||
+                            ev.event == TouchEventType::Move;
+    if (!is_contact) {
+        if (finger_down_ && now_us >= last_contact_us_ &&
+            (now_us - last_contact_us_) >= release_timeout_us_) {
+            finger_down_ = false;
+        }
+        return false;
+    }
+
+    last_contact_us_ = now_us;
+
+    if (finger_down_) {
+        // Finger is still held down (or dragging) from the current touch
+        return false;
+    }
+
+    if (ev.event == TouchEventType::Move) {
+        // Mid-drag contact without an initial Down edge; latch without firing a tap
+        finger_down_ = true;
+        return false;
+    }
+
+    if (has_tapped_ && now_us >= last_tap_us_ && (now_us - last_tap_us_) < cooldown_us_) {
+        // Suppress capacitive bounce within cooldown window
+        finger_down_ = true;
+        return false;
+    }
+
+    finger_down_ = true;
+    has_tapped_ = true;
+    last_tap_us_ = now_us;
+    return true;
+}
+
 bool save_frame_ppm(const FrameRGB888& frame, const std::string& path) {
     if (!frame.valid()) return false;
     std::ofstream ofs(path, std::ios::binary);

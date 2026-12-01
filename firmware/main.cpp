@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
     std::vector<DetectionBox> detections;
     std::vector<ClassResult> classes;
     LetterboxTransform xform{};
+    TouchDebouncer touch_debouncer;
 
     while (g_running.load()) {
         if (canmv_requested.exchange(false)) {
@@ -173,9 +174,9 @@ int main(int argc, char** argv) {
             http.publish_state(tel, models, detections, classes, frame);
         }
 
-        // Poll capacitive touchscreen on ST7701 640x480 panel
+        // Poll capacitive touchscreen on ST7701 640x480 panel (debounced: 1 click = 1 tap)
         const TouchEvent tv = hal->poll_touch();
-        if (tv.pressed) {
+        if (touch_debouncer.accept_tap(tv, now)) {
             switch (hit_test_hud_touch(tv.x, tv.y, frame.width, frame.height)) {
                 case HudAction::NextModel:
                     if (models.size() > 1) load_by_index((active_idx + 1) % models.size());
