@@ -107,11 +107,11 @@ def send_http(conn, status, ctype, body):
     if isinstance(body, str):
         body = body.encode("utf-8")
     hdr = (
-        f"HTTP/1.1 {status}\r\n"
-        f"Access-Control-Allow-Origin: *\r\n"
-        f"Content-Type: {ctype}\r\n"
-        f"Content-Length: {len(body)}\r\n"
-        f"Connection: close\r\n\r\n"
+        "HTTP/1.1 " + str(status) + "\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Content-Type: " + str(ctype) + "\r\n"
+        "Content-Length: " + str(len(body)) + "\r\n"
+        "Connection: close\r\n\r\n"
     ).encode("utf-8")
     conn.sendall(hdr)
     if body:
@@ -211,9 +211,9 @@ def run_ota_server(port=OTA_PORT):
                     html = (
                         "<html><body style='background:#0b0f17;color:#e2e8f0;font-family:monospace;padding:20px'>"
                         "<h2>Yahboom K230 AdultOS — Wi-Fi OTA</h2>"
-                        f"<p>IP: {ip}:{port}</p>"
-                        "<p>Use <code>python3 tools/ota_push.py --host " + ip + " push ...</code></p>"
-                        "</body></html>"
+                        + f"<p>IP: {ip}:{port}</p>"
+                        + "<p>Use <code>python3 tools/ota_push.py --host " + ip + " push ...</code></p>"
+                        + "</body></html>"
                     )
                     send_http(conn, "200 OK", "text/html", html)
                 else:

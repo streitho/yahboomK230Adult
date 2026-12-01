@@ -74,12 +74,22 @@ class TermuxUsbCdc:
         except OSError:
             return b""
 
-    def raw_exec(self, code: str) -> bytes:
+    def drain(self, wait_s: float = 0.25) -> bytes:
+        out = b""
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            chunk = self.read(80)
+            if chunk:
+                out += chunk
+                deadline = time.monotonic() + 0.15
+        return out
+
+    def raw_exec(self, code: str, timeout: float = 8.0) -> bytes:
         self.write(code.encode("utf-8") + b"\x04")
         out = b""
-        deadline = time.monotonic() + 8.0
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            chunk = self.read(200)
+            chunk = self.read(150)
             if chunk:
                 out += chunk
                 if b"\x04>" in out:
@@ -88,16 +98,31 @@ class TermuxUsbCdc:
 
 
 def upload_via_repl(cdc: TermuxUsbCdc, local_bytes: bytes, remote_path: str):
-    print(f"[USB] Writing {remote_path} ({len(local_bytes)} bytes)...")
+    print(f"[USB] Writing {remote_path} ({len(local_bytes)} bytes)...", flush=True)
     parent = "/".join(remote_path.split("/")[:-1])
     if parent:
         cdc.raw_exec(f"import os\ntry:\n os.mkdir({parent!r})\nexcept OSError:\n pass\n")
-    cdc.raw_exec(f"f = open({remote_path!r}, 'wb')\n")
-    chunk_sz = 384
+    open_resp = cdc.raw_exec(
+        "import gc, os, ubinascii\n"
+        "try:\n f.close()\nexcept Exception:\n pass\n"
+        "gc.collect()\n"
+        f"try:\n os.remove({remote_path!r})\nexcept OSError:\n pass\n"
+        f"f = open({remote_path!r}, 'wb')\n"
+        "print('OPEN_OK')\n"
+    )
+    if b"OPEN_OK" not in open_resp or b"Traceback" in open_resp:
+        raise RuntimeError(f"Open failed for {remote_path}: {open_resp.decode('utf-8', 'replace')}")
+    chunk_sz = 240  # 240 raw -> 320 b64 chars, fits in a single 512B USB HS packet
     for i in range(0, len(local_bytes), chunk_sz):
         b64 = base64.b64encode(local_bytes[i : i + chunk_sz]).decode("ascii")
-        cdc.raw_exec(f"import ubinascii\nf.write(ubinascii.a2b_base64({b64!r}))\n")
-    cdc.raw_exec("f.close()\n")
+        resp = cdc.raw_exec(f"f.write(ubinascii.a2b_base64({b64!r}))\n")
+        if b"Traceback" in resp:
+            raise RuntimeError(f"Write failed for {remote_path}@{i}: {resp.decode('utf-8', 'replace')}")
+    resp = cdc.raw_exec(f"f.close()\nimport os\nprint('SIZE', os.stat({remote_path!r})[6])\n")
+    text = resp.decode("utf-8", "replace")
+    if f"SIZE {len(local_bytes)}" not in text:
+        raise RuntimeError(f"Size verify failed for {remote_path} (expected {len(local_bytes)}): {text}")
+    print(f"  [OK] {remote_path} ({len(local_bytes)} bytes verified)", flush=True)
 
 
 def main():
@@ -115,22 +140,33 @@ def main():
         sys.exit(1)
 
     cdc = TermuxUsbCdc(fd)
-    # Interrupt running Yahboom toy script & enter MicroPython Raw REPL
-    cdc.write(b"\r\x03\x03")
-    time.sleep(0.3)
-    cdc.read(300)
+    # Exit any prior raw REPL, interrupt running script, drain buffer, then enter clean Raw REPL
+    cdc.write(b"\x02\r\x03\x03\r\n")
+    cdc.drain(0.4)
     cdc.write(b"\x01")
-    time.sleep(0.3)
-    banner = cdc.read(500)
-    print("[USB] Raw REPL banner:", banner[-120:])
+    banner = cdc.drain(0.4)
+    print("[USB] Raw REPL banner:", banner[-120:], flush=True)
 
-    # Backup stock Yahboom main.py once so it is never lost
+    # Backup stock Yahboom main.py once (and previous non-AdultOS main.py) with explicit close + gc for FATFS
     cdc.raw_exec(
-        "import os\n"
-        "if 'main_stock_yahboom.py' not in os.listdir('/sdcard') and 'main.py' in os.listdir('/sdcard'):\n"
-        " with open('/sdcard/main.py','rb') as r, open('/sdcard/main_stock_yahboom.py','wb') as w:\n"
-        "  w.write(r.read())\n"
+        "import gc, os\n"
+        "files = os.listdir('/sdcard')\n"
+        "if 'main_stock_yahboom.py' not in files and 'main.py' in files:\n"
+        " with open('/sdcard/main.py','rb') as r:\n"
+        "  d = r.read()\n"
+        " with open('/sdcard/main_stock_yahboom.py','wb') as w:\n"
+        "  w.write(d)\n"
+        " del d\n"
         " print('Backed up stock main.py -> /sdcard/main_stock_yahboom.py')\n"
+        "elif 'main.py' in files:\n"
+        " with open('/sdcard/main.py','rb') as r:\n"
+        "  d = r.read()\n"
+        " if b'FlowAI' in d:\n"
+        "  with open('/sdcard/main_flowai_bak.py','wb') as w:\n"
+        "   w.write(d)\n"
+        "  print('Backed up FlowAI main.py -> /sdcard/main_flowai_bak.py')\n"
+        " del d\n"
+        "gc.collect()\n"
     )
 
     root = Path(__file__).resolve().parent.parent / "canmv_scripts"
@@ -147,11 +183,19 @@ def main():
         upload_via_repl(cdc, wifi_bytes, "/sdcard/wifi.json")
 
     verify = cdc.raw_exec(
-        "import os\n"
+        "import gc, os\n"
         "for p in ('/sdcard/main.py','/sdcard/scripts/boot_switcher.py','/sdcard/scripts/button_media_app.py','/sdcard/scripts/pro_kpu_runner.py','/sdcard/scripts/ota_server.py'):\n"
+        " with open(p, 'r') as _vf:\n"
+        "  _src = _vf.read()\n"
+        " compile(_src, p, 'exec')\n"
+        " del _src\n"
         " print('VERIFIED', p, os.stat(p)[6])\n"
+        "gc.collect()\n"
     )
-    print(verify.decode("utf-8", "replace"))
+    vtxt = verify.decode("utf-8", "replace")
+    print(vtxt)
+    if "Traceback" in vtxt or "SyntaxError" in vtxt:
+        raise RuntimeError(f"On-device verification failed: {vtxt}")
 
     # Exit Raw REPL and soft-reboot K230
     cdc.write(b"\x02\r\n")
