@@ -98,6 +98,16 @@ class TermuxUsbCdc:
 
 
 def upload_via_repl(cdc: TermuxUsbCdc, local_bytes: bytes, remote_path: str):
+    import hashlib
+    local_sha = hashlib.sha256(local_bytes).hexdigest()[:16]
+    chk = cdc.raw_exec(
+        "import gc, hashlib, ubinascii\n"
+        f"try:\n with open({remote_path!r},'rb') as _c:\n  _d = _c.read()\n print('SHA', len(_d), ubinascii.hexlify(hashlib.sha256(_d).digest()).decode()[:16])\n del _d\nexcept Exception:\n print('SHA_MISS')\n"
+        "gc.collect()\n"
+    ).decode("utf-8", "replace")
+    if f"SHA {len(local_bytes)} {local_sha}" in chk:
+        print(f"  [SKIP] {remote_path} (already up-to-date, {len(local_bytes)} bytes)", flush=True)
+        return
     print(f"[USB] Writing {remote_path} ({len(local_bytes)} bytes)...", flush=True)
     parent = "/".join(remote_path.split("/")[:-1])
     if parent:
@@ -131,7 +141,7 @@ def main():
     p.add_argument("--ssid", default="", help="Wi-Fi SSID to save to /sdcard/wifi.json")
     p.add_argument("--pass", dest="password", default="", help="Wi-Fi password")
     p.add_argument("--autostart-ota", action="store_true", help="Set /sdcard/main.py to launch Wi-Fi OTA server directly")
-    p.add_argument("--autostart-cam", action="store_true", help="Set /sdcard/main.py to launch Left-Button Photo/TTS+MP4 camera directly")
+    p.add_argument("--autostart-cam", action="store_true", help="Set /sdcard/main.py to launch Top-Right KEY (GPIO 61) Photo/TTS+MP4 camera directly")
     args = p.parse_args()
 
     fd = args.fd if args.fd is not None else int(os.environ.get("TERMUX_USB_FD", "-1"))

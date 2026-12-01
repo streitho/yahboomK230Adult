@@ -1,20 +1,21 @@
 """
-yahboomK230Adult — Left Button Camera + Offline TTS + Hardware MP4/Audio Recorder.
+yahboomK230Adult — Top-Right KEY (GPIO 61) Camera + Offline TTS + Hardware MP4/Audio Recorder.
 
 Hardware mapping (Yahboom K230):
-  - Left button (`YbKey`): GPIO 61 (active LOW, internal pull-up)
+  - Top-Left button: Hardware RST (SoC reset, not GPIO)
+  - Top-Right button (`KEY` / `YbKey`): GPIO 61 (active LOW, internal pull-up)
   - Speaker enable (`YbSpeaker`): GPIO 48 (active HIGH)
   - Camera: GC2093 MIPI-CSI2 (Sensor id=2)
   - Display: ST7701 640x480 MIPI-DSI
 
 Controls:
-  - Left Button SHORT PRESS (< 700 ms):
+  - Top-Right KEY SHORT PRESS (< 700 ms):
       Capture JPEG photo -> /sdcard/captures/pic_XXXX.jpg + HUD confirmation + shutter chime.
-  - Left Button LONG PRESS (>= 700 ms):
+  - Top-Right KEY LONG PRESS (>= 700 ms):
       1. Speaks Text-to-Speech (custom /sdcard/tts.txt or status phrase) via YbSpeaker + PyAudio.
       2. Starts hardware H.264 + G.711u MP4 recording (/sdcard/recordings/rec_XXXX.mp4)
          plus standalone 16 kHz WAV audio (/sdcard/recordings/rec_XXXX.wav).
-      3. Press Left Button again to stop, finalize MP4 + WAV on SD card, and speak confirmation.
+      3. Press Top-Right KEY again to stop, finalize MP4 + WAV on SD card, and speak confirmation.
 """
 import gc
 import math
@@ -70,8 +71,8 @@ def next_numbered_path(directory, prefix, ext):
     return f"{directory}/{prefix}{idx:04d}{ext}"
 
 
-class LeftButton:
-    """Debounced short/long-press detector for Yahboom K230 left button (GPIO 61)."""
+class TopRightKeyButton:
+    """Debounced short/long-press detector for Yahboom K230 Top-Right KEY button (GPIO 61)."""
 
     def __init__(self, pin_num=61, long_ms=LONG_PRESS_MS):
         self.long_ms = long_ms
@@ -259,7 +260,7 @@ def write_wav_header(f, sample_rate, num_channels, bits_per_sample, data_bytes):
 def record_mp4_and_wav(btn, tts):
     """
     Hardware H.264 + G.711u MP4 muxer (`Mp4Container`) + parallel WAV audio capture.
-    Stops cleanly when the left button is pressed again.
+    Stops cleanly when the Top-Right KEY button (GPIO 61) is pressed again.
     """
     mp4_path = next_numbered_path(RECORDINGS_DIR, "rec_", ".mp4")
     wav_path = mp4_path[:-4] + ".wav"
@@ -357,7 +358,7 @@ def main():
     ensure_dir(CAPTURES_DIR)
     ensure_dir(RECORDINGS_DIR)
 
-    btn = LeftButton(pin_num=61, long_ms=LONG_PRESS_MS)
+    btn = TopRightKeyButton(pin_num=61, long_ms=LONG_PRESS_MS)
     tts = K230SpeakerTTS(speaker_pin=48)
 
     def start_live_preview():
@@ -386,7 +387,7 @@ def main():
         gc.collect()
 
     sensor = start_live_preview()
-    toast = "LEFT BTN: SHORT=PHOTO | LONG=TTS+MP4+AUDIO"
+    toast = "KEY (TOP-RIGHT): SHORT=PHOTO | LONG=TTS+MP4+AUDIO"
     toast_until = time.ticks_add(time.ticks_ms(), 5000)
     clock = time.clock()
 

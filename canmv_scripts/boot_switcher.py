@@ -34,7 +34,7 @@ AMBER = (245, 158, 11)
 TEXT = (226, 232, 240)
 
 MENU_ITEMS = [
-    ("1. PRO CAM: PIC & TTS+MP4", "Left Btn: Short=Photo SD | Long=TTS + MP4/Audio", "button_media", CYAN),
+    ("1. PRO CAM: PIC & TTS+MP4", "Top-Right KEY: Short=Photo | Long=TTS+MP4/Audio", "button_media", CYAN),
     ("2. CANMV PYTHON KPU RUNNER", "Live .kmodel + AI2D + UART JSON telemetry", "canmv_kpu", GREEN),
     ("3. WIFI OTA SERVER (:8080)", "Wireless upload of .py / .kmodel / ELF to /sdcard", "ota", (190, 120, 255)),
     ("4. NATIVE C++20 OS / REPL", "Launch /sdcard/app/yahboom_adult_os or clean REPL", "repl", AMBER),
@@ -236,7 +236,7 @@ def run_boot_menu():
                 selected = "repl"
             if selected is not None:
                 touch.wait_release()
-        # Pressing Left Button (GPIO 61) from boot menu jumps straight into Camera/TTS/MP4 mode
+        # Pressing Top-Right KEY (GPIO 61 / YbKey; Top-Left is hardware RST) jumps into Camera/TTS/MP4 mode
         if selected is None:
             try:
                 from ybUtils.YbKey import YbKey
